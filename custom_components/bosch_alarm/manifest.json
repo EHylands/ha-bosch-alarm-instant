@@ -1,0 +1,19 @@
+{
+  "domain": "bosch_alarm",
+  "name": "Bosch Alarm (Instant Arm)",
+  "categories": ["security_safety.alarm_systems"],
+  "codeowners": ["@EHylands"],
+  "config_flow": true,
+  "connectivity": ["network"],
+  "dhcp": [
+    {
+      "macaddress": "000463*"
+    }
+  ],
+  "documentation": "https://github.com/EHylands/ha-bosch-alarm-instant",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/EHylands/ha-bosch-alarm-instant/issues",
+  "requirements": ["bosch-alarm-mode2==0.4.12"],
+  "version": "0.1.0"
+}

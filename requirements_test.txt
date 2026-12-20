@@ -1,0 +1,2 @@
+pytest-homeassistant==2026.12.3
+bosch-alarm-mode2==0.4.12

@@ -1,0 +1,93 @@
+"""The Bosch Alarm integration."""
+
+from ssl import SSLError
+
+from bosch_alarm_mode2 import Panel
+from bosch_alarm_mode2.const import PANEL_FAMILY
+from yarl import URL
+
+from homeassistant.const import CONF_HOST, CONF_MAC, CONF_PASSWORD, CONF_PORT, Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
+from homeassistant.helpers.typing import ConfigType
+
+from .const import CONF_INSTALLER_CODE, CONF_USER_CODE, DOMAIN
+from .services import async_setup_services
+from .types import AreaArmingOptions, BoschAlarmConfigEntry, BoschAlarmData
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+PLATFORMS: list[Platform] = [
+    Platform.ALARM_CONTROL_PANEL,
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up bosch alarm services."""
+    async_setup_services(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: BoschAlarmConfigEntry) -> None:
+    """Set up Bosch Alarm from a config entry."""
+
+    panel = Panel(
+        host=entry.data[CONF_HOST],
+        port=entry.data[CONF_PORT],
+        automation_code=entry.data.get(CONF_PASSWORD),
+        installer_or_user_code=entry.data.get(
+            CONF_INSTALLER_CODE, entry.data.get(CONF_USER_CODE)
+        ),
+    )
+    try:
+        await panel.connect()
+    except (PermissionError, ValueError) as err:
+        await panel.disconnect()
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="authentication_failed"
+        ) from err
+    except (TimeoutError, OSError, ConnectionRefusedError, SSLError) as err:
+        await panel.disconnect()
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+        ) from err
+
+    entry.runtime_data = BoschAlarmData(
+        panel, {area_id: AreaArmingOptions() for area_id in panel.areas}
+    )
+
+    device_registry = dr.async_get(hass)
+
+    mac = entry.data.get(CONF_MAC)
+
+    # B and G series panels have no web interface.
+    configuration_url = (
+        None
+        if panel.model.family in (PANEL_FAMILY.B_SERIES, PANEL_FAMILY.G_SERIES)
+        else URL.build(scheme="https", host=entry.data[CONF_HOST])
+    )
+
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        configuration_url=configuration_url,
+        connections={(CONNECTION_NETWORK_MAC, mac)} if mac else set(),
+        identifiers={(DOMAIN, entry.unique_id or entry.entry_id)},
+        name=f"Bosch {panel.model.name}",
+        manufacturer="Bosch Security Systems",
+        model=panel.model.name,
+        sw_version=panel.firmware_version,
+    )
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: BoschAlarmConfigEntry) -> None:
+    """Unload a config entry."""
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    await entry.runtime_data.panel.disconnect()
